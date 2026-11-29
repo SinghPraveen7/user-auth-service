@@ -1,0 +1,114 @@
+### Variables (local defaults)
+@appUrl = http://localhost:8080
+
+### 1. Register a new user (creates enabled USER via default realm role)
+POST {{appUrl}}/api/v1/auth/register
+Content-Type: application/json
+
+{
+  "username": "alice",
+  "email": "alice@example.com",
+  "firstName": "Alice",
+  "lastName": "Smith",
+  "password": "Password@123"
+}
+
+### 2. Validation error check (400 Bad Request with fieldErrors)
+POST {{appUrl}}/api/v1/auth/register
+Content-Type: application/json
+
+{
+  "username": "a",
+  "email": "not-an-email",
+  "firstName": "",
+  "lastName": "",
+  "password": "short"
+}
+
+### 3. Login as newly registered user (200 OK)
+POST {{appUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "username": "alice",
+  "password": "Password@123"
+}
+
+> {%
+    client.global.set("userAccessToken", response.body.accessToken);
+    client.global.set("userRefreshToken", response.body.refreshToken);
+%}
+
+### 4. Login with invalid credentials (401 Unauthorized)
+POST {{appUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "username": "alice",
+  "password": "WrongPassword"
+}
+
+### 5. Access /me without token (401 Unauthorized)
+GET {{appUrl}}/api/v1/users/me
+
+### 6. Access /me with USER token (200 OK)
+GET {{appUrl}}/api/v1/users/me
+Authorization: Bearer {{userAccessToken}}
+
+### 7. Access USER RBAC endpoint with USER token (200 OK)
+GET {{appUrl}}/api/v1/rbac/user
+Authorization: Bearer {{userAccessToken}}
+
+### 8. Access ADMIN RBAC endpoint with USER token (403 Forbidden)
+GET {{appUrl}}/api/v1/rbac/admin
+Authorization: Bearer {{userAccessToken}}
+
+### 9. Refresh tokens (200 OK)
+POST {{appUrl}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{userRefreshToken}}"
+}
+
+> {%
+    client.global.set("userAccessToken", response.body.accessToken);
+    client.global.set("userRefreshToken", response.body.refreshToken);
+%}
+
+### 10. Logout using refresh token only (204 No Content)
+POST {{appUrl}}/api/v1/auth/logout
+Content-Type: application/json
+
+{
+  "refreshToken": "{{userRefreshToken}}"
+}
+
+### 11. Refresh after logout fails (401 Unauthorized)
+POST {{appUrl}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{userRefreshToken}}"
+}
+
+### 12. Login as seeded ADMIN user (200 OK)
+POST {{appUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "username": "admin",
+  "password": "Admin@1234"
+}
+
+> {%
+    client.global.set("adminAccessToken", response.body.accessToken);
+%}
+
+### 13. Access USER and ADMIN RBAC endpoints with ADMIN token (200 OK)
+GET {{appUrl}}/api/v1/rbac/user
+Authorization: Bearer {{adminAccessToken}}
+
+###
+GET {{appUrl}}/api/v1/rbac/admin
+Authorization: Bearer {{adminAccessToken}}
