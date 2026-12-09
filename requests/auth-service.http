@@ -112,3 +112,44 @@ Authorization: Bearer {{adminAccessToken}}
 ###
 GET {{appUrl}}/api/v1/rbac/admin
 Authorization: Bearer {{adminAccessToken}}
+
+### 14. Re-login as USER and change password (authenticates, updates password, logs out sessions)
+POST {{appUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "username": "alice",
+  "password": "Password@123"
+}
+
+> {%
+    client.global.set("userAccessToken", response.body.accessToken);
+    client.global.set("userRefreshToken", response.body.refreshToken);
+%}
+
+###
+POST {{appUrl}}/api/v1/users/me/password
+Authorization: Bearer {{userAccessToken}}
+Content-Type: application/json
+
+{
+  "currentPassword": "Password@123",
+  "newPassword": "NewPassword@456"
+}
+
+### 15. Verify previous refresh token was invalidated after password change (401 Unauthorized)
+POST {{appUrl}}/api/v1/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{userRefreshToken}}"
+}
+
+### 16. Login with the new password (200 OK)
+POST {{appUrl}}/api/v1/auth/login
+Content-Type: application/json
+
+{
+  "username": "alice",
+  "password": "NewPassword@456"
+}

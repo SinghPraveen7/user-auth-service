@@ -58,7 +58,7 @@ public class SecurityConfig {
                         ).permitAll()
                         .requestMatchers("/api/v1/rbac/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/rbac/user/**").hasAnyRole("USER", "ADMIN")
-                        .requestMatchers("/api/v1/users/me").authenticated()
+                        .requestMatchers("/api/v1/users/me/**").authenticated()
                         .anyRequest().authenticated()
                 )
                 .oauth2ResourceServer(oauth2 -> oauth2

@@ -11,6 +11,7 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withBadRequest;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withCreatedEntity;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withForbiddenRequest;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withNoContent;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 
 import com.example.authservice.config.KeycloakProperties;
@@ -106,6 +107,48 @@ class KeycloakAdminClientTest {
         assertThatThrownBy(() -> client.createUser("sa-token", new RegisterRequest(
                 "alice", "alice@example.com", "Alice", "Smith", "Password@123"
         )))
+                .isInstanceOf(AuthServiceException.class)
+                .satisfies(ex -> assertThat(((AuthServiceException) ex).getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY));
+    }
+
+    @Test
+    void resetPasswordSendsPutWithNonTemporaryCredentialAndMaps404ToNotFound() {
+        String resetUri = ADMIN_USERS_URI + "/user-123/reset-password";
+        server.expect(requestTo(resetUri))
+                .andExpect(method(HttpMethod.PUT))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer sa-token"))
+                .andExpect(content().string(containsString("\"type\":\"password\"")))
+                .andExpect(content().string(containsString("\"temporary\":false")))
+                .andRespond(withNoContent());
+
+        client.resetPassword("sa-token", "user-123", "NewPass@123");
+        server.verify();
+
+        server.reset();
+        server.expect(requestTo(resetUri))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertThatThrownBy(() -> client.resetPassword("sa-token", "user-123", "NewPass@123"))
+                .isInstanceOf(AuthServiceException.class)
+                .satisfies(ex -> assertThat(((AuthServiceException) ex).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void logoutUserPostsToAdminLogoutEndpointAndMaps403To502() {
+        String logoutUri = ADMIN_USERS_URI + "/user-123/logout";
+        server.expect(requestTo(logoutUri))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer sa-token"))
+                .andRespond(withNoContent());
+
+        client.logoutUser("sa-token", "user-123");
+        server.verify();
+
+        server.reset();
+        server.expect(requestTo(logoutUri))
+                .andRespond(withForbiddenRequest());
+
+        assertThatThrownBy(() -> client.logoutUser("sa-token", "user-123"))
                 .isInstanceOf(AuthServiceException.class)
                 .satisfies(ex -> assertThat(((AuthServiceException) ex).getStatus()).isEqualTo(HttpStatus.BAD_GATEWAY));
     }

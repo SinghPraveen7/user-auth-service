@@ -6,6 +6,7 @@ import com.example.authservice.exception.AuthServiceException;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.net.URI;
 import java.util.List;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -50,25 +51,67 @@ public class KeycloakAdminClient {
                 List.of(new CredentialPayload("password", request.password(), false))
         );
 
-        try {
-            ResponseEntity<Void> response = restClient.post()
-                    .uri(keycloakProperties.adminUsersUri())
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAccessToken)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(payload)
-                    .retrieve()
-                    .toBodilessEntity();
+        ResponseEntity<Void> response = executeAdminCall(
+                () -> restClient.post()
+                        .uri(keycloakProperties.adminUsersUri())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAccessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(payload)
+                        .retrieve()
+                        .toBodilessEntity(),
+                "Authentication service is not authorized to register users",
+                "Invalid user registration details"
+        );
+        return extractUserId(response.getHeaders().getLocation());
+    }
 
-            return extractUserId(response.getHeaders().getLocation());
+    public void resetPassword(String adminAccessToken, String userId, String newPassword) {
+        CredentialPayload payload = new CredentialPayload("password", newPassword, false);
+        executeAdminCall(
+                () -> restClient.put()
+                        .uri(keycloakProperties.adminUserResetPasswordUri(userId))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAccessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(payload)
+                        .retrieve()
+                        .toBodilessEntity(),
+                "Authentication service is not authorized to update user passwords",
+                "New password does not satisfy identity provider policy"
+        );
+    }
+
+    public void logoutUser(String adminAccessToken, String userId) {
+        executeAdminCall(
+                () -> restClient.post()
+                        .uri(keycloakProperties.adminUserLogoutUri(userId))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAccessToken)
+                        .retrieve()
+                        .toBodilessEntity(),
+                "Authentication service is not authorized to log out users",
+                "Unable to log out user session"
+        );
+    }
+
+    private <T> T executeAdminCall(
+            Supplier<T> call,
+            String unauthorizedMessage,
+            String badRequestFallback
+    ) {
+        try {
+            return call.get();
         } catch (RestClientResponseException ex) {
-            throw translateAdminException(ex);
+            throw translateAdminException(ex, unauthorizedMessage, badRequestFallback);
         } catch (RestClientException ex) {
-            log.error("Failed to reach Keycloak admin users endpoint: {}", ex.getClass().getSimpleName());
+            log.error("Failed to reach Keycloak admin endpoint: {}", ex.getClass().getSimpleName());
             throw new AuthServiceException(HttpStatus.SERVICE_UNAVAILABLE, "Identity provider is unavailable");
         }
     }
 
-    private AuthServiceException translateAdminException(RestClientResponseException ex) {
+    private AuthServiceException translateAdminException(
+            RestClientResponseException ex,
+            String unauthorizedMessage,
+            String badRequestFallback
+    ) {
         int statusCode = ex.getStatusCode().value();
         String errorMessage = parseErrorMessage(ex.getResponseBodyAsString());
 
@@ -79,19 +122,20 @@ public class KeycloakAdminClient {
             );
         }
 
+        if (statusCode == HttpStatus.NOT_FOUND.value()) {
+            return new AuthServiceException(HttpStatus.NOT_FOUND, "User account not found");
+        }
+
         if (statusCode == HttpStatus.BAD_REQUEST.value()) {
             String safeMessage = (errorMessage != null && !errorMessage.isBlank())
                     ? errorMessage
-                    : "Invalid user registration details";
+                    : badRequestFallback;
             return new AuthServiceException(HttpStatus.BAD_REQUEST, safeMessage);
         }
 
         if (statusCode == HttpStatus.UNAUTHORIZED.value() || statusCode == HttpStatus.FORBIDDEN.value()) {
             log.error("Keycloak admin API authorization failure: status={}", statusCode);
-            return new AuthServiceException(
-                    HttpStatus.BAD_GATEWAY,
-                    "Authentication service is not authorized to register users"
-            );
+            return new AuthServiceException(HttpStatus.BAD_GATEWAY, unauthorizedMessage);
         }
 
         log.error("Unexpected Keycloak admin API error: status={}", statusCode);

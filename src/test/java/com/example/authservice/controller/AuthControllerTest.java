@@ -14,6 +14,8 @@ import com.example.authservice.dto.TokenResponse;
 import com.example.authservice.exception.AuthServiceException;
 import com.example.authservice.service.AuthService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -79,6 +81,29 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.fieldErrors.firstName").exists())
                 .andExpect(jsonPath("$.fieldErrors.lastName").exists())
                 .andExpect(jsonPath("$.fieldErrors.password").exists());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"password@123", "Password@abc", "Password1234", "Password 123"})
+    void registerReturns400WhenPasswordViolatesComplexityPolicy(String weakPassword) throws Exception {
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "username": "alice",
+                                  "email": "alice@example.com",
+                                  "firstName": "Alice",
+                                  "lastName": "Smith",
+                                  "password": "%s"
+                                }
+                                """.formatted(weakPassword)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("Request validation failed"))
+                .andExpect(jsonPath("$.path").value("/api/v1/auth/register"))
+                .andExpect(jsonPath("$.fieldErrors.password").value(
+                        "Password must contain at least 1 uppercase letter, 1 number, and 1 special character"
+                ));
     }
 
     @Test

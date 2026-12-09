@@ -28,6 +28,7 @@ Keycloak owns all user identities, password storage, session lifecycle, and OAut
 - **Token Refresh (`POST /api/v1/auth/refresh`)**: Exchanges a valid refresh token for a fresh token pair.
 - **Logout (`POST /api/v1/auth/logout`)**: Revokes the user's Keycloak session using the refresh token (no access token required).
 - **Authenticated User Info (`GET /api/v1/users/me`)**: Validates the Bearer JWT (signature, issuer, expiry, and audience) and returns user identity claims and roles.
+- **Change Password (`POST /api/v1/users/me/password`)**: Verifies the authenticated user's current password with Keycloak, enforces the password complexity policy on the new password, updates it in Keycloak, and logs out active Keycloak sessions for that user.
 - **Role-Based Access Control (`USER`, `ADMIN`)**: Protects `/api/v1/rbac/user` (`USER` or `ADMIN`) and `/api/v1/rbac/admin` (`ADMIN` only) using realm roles mapped from `realm_access.roles`.
 
 ---
@@ -157,8 +158,11 @@ docker compose down
 | `POST /api/v1/auth/refresh` | Public | `{ "refreshToken" }` | `200 OK`: `{ "accessToken", "refreshToken", "tokenType", "expiresIn", "refreshExpiresIn", "scope" }` |
 | `POST /api/v1/auth/logout` | Public | `{ "refreshToken" }` | `204 No Content` |
 | `GET /api/v1/users/me` | Authenticated | — | `200 OK`: `{ "subject", "username", "email", "firstName", "lastName", "roles" }` |
+| `POST /api/v1/users/me/password` | Authenticated | `{ "currentPassword", "newPassword" }` | `200 OK`: `{ "message" }` |
 | `GET /api/v1/rbac/user` | `USER` or `ADMIN` | — | `200 OK`: `{ "message", "username", "roles" }` |
 | `GET /api/v1/rbac/admin` | `ADMIN` | — | `200 OK`: `{ "message", "username", "roles" }` |
+
+Password policy (registration and password change): 8–128 characters, including at least 1 uppercase letter, 1 number, and 1 special character (non-whitespace).
 
 ### Validation & Error Format
 
@@ -323,6 +327,36 @@ curl -i http://localhost:8080/api/v1/rbac/admin \
   -H "Authorization: Bearer $ADMIN_ACCESS_TOKEN"
 ```
 
+### 12. Change Password (`POST /api/v1/users/me/password`) & Verify Session Logout
+
+```bash
+# Re-login as alice to get a fresh access/refresh token pair
+ALICE_TOKENS=$(curl -s -X POST http://localhost:8080/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"Password@123"}')
+ALICE_ACCESS=$(python3 -c 'import sys,json; print(json.load(sys.stdin)["accessToken"])' <<< "$ALICE_TOKENS")
+ALICE_REFRESH=$(python3 -c 'import sys,json; print(json.load(sys.stdin)["refreshToken"])' <<< "$ALICE_TOKENS")
+
+# Change password (re-authenticates currentPassword, updates password, logs out sessions)
+curl -i -X POST http://localhost:8080/api/v1/users/me/password \
+  -H "Authorization: Bearer $ALICE_ACCESS" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "currentPassword": "Password@123",
+    "newPassword": "NewPassword@456"
+  }'
+
+# Previous refresh token is now invalid (401 Unauthorized)
+curl -i -X POST http://localhost:8080/api/v1/auth/refresh \
+  -H "Content-Type: application/json" \
+  -d "{\"refreshToken\": \"$ALICE_REFRESH\"}"
+
+# Login succeeds with the new password (200 OK)
+curl -i -X POST http://localhost:8080/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"NewPassword@456"}'
+```
+
 ---
 
 ## Key Design Decisions
@@ -355,7 +389,8 @@ The test suite covers:
 - `AudienceValidatorTest` — valid audience, missing audience, absent `aud` claim.
 - `JwtRoleConverterTest` — `realm_access.roles` to `ROLE_*` mapping, edge cases.
 - `KeycloakOidcClientTest` — token mapping, `401` invalid credentials vs. `502` client/config errors, `scope=kc-admin-api`, refresh, logout.
-- `KeycloakAdminClientTest` — enabled/non-temporary user payload without roles, `409`, `400`, `403` -> `502`.
+- `AuthServiceTest` — change-password orchestration order, rejection on bad current password, same-password rejection, missing identity claims.
+- `KeycloakAdminClientTest` — enabled/non-temporary user payload without roles, password reset, admin user logout, `409`, `400`, `404`, `403` -> `502`.
 - `AuthControllerTest` — `@WebMvcTest` validation (`400` + `fieldErrors`), `201`, `409`, `200`/`401`, `204` logout without access token.
 - `UserAndRbacSecurityTest` — `@WebMvcTest` with signed RSA JWTs verifying `401` (missing token, untrusted signature, wrong issuer, expired token, wrong audience), `200` on `/me` & `/rbac/user`, `403` on `/rbac/admin` for `USER`, and `200` on `/rbac/admin` for `ADMIN`.
 

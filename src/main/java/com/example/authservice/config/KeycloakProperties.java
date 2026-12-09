@@ -3,6 +3,7 @@ package com.example.authservice.config;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.util.UriComponentsBuilder;
 
 /**
  * Configuration properties for connecting to the Keycloak realm and OIDC endpoints.
@@ -31,6 +32,18 @@ public record KeycloakProperties(
 
     public String adminUsersUri() {
         return normalizedBaseUrl() + "/admin/realms/" + realm + "/users";
+    }
+
+    public String adminUserResetPasswordUri(String userId) {
+        return UriComponentsBuilder.fromUriString(adminUsersUri())
+                .pathSegment(userId, "reset-password")
+                .toUriString();
+    }
+
+    public String adminUserLogoutUri(String userId) {
+        return UriComponentsBuilder.fromUriString(adminUsersUri())
+                .pathSegment(userId, "logout")
+                .toUriString();
     }
 
     @Override

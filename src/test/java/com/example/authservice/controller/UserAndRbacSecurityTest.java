@@ -1,13 +1,23 @@
 package com.example.authservice.controller;
 
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.example.authservice.config.KeycloakProperties;
 import com.example.authservice.config.SecurityConfig;
+import com.example.authservice.dto.ChangePasswordRequest;
+import com.example.authservice.exception.AuthServiceException;
 import com.example.authservice.service.AudienceValidator;
+import com.example.authservice.service.AuthService;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
@@ -32,10 +42,13 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(controllers = {UserController.class, RbacController.class})
@@ -49,6 +62,9 @@ class UserAndRbacSecurityTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private AuthService authService;
 
     @Test
     void missingTokenReturns401JsonError() throws Exception {
@@ -146,6 +162,65 @@ class UserAndRbacSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("Access granted for ADMIN role"))
                 .andExpect(jsonPath("$.roles", containsInAnyOrder("ADMIN", "USER")));
+    }
+
+    @Test
+    void changePasswordRequiresAuthenticationAndValidatesNewPassword() throws Exception {
+        mockMvc.perform(post("/api/v1/users/me/password")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword": "OldPass@123", "newPassword": "NewPass@123"}
+                                """))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401));
+
+        String userToken = signJwt(TRUSTED_KEYS, ISSUER, List.of("auth-service-api"), List.of("USER"), 300);
+
+        mockMvc.perform(post("/api/v1/users/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword": "OldPass@123", "newPassword": "weak"}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.newPassword").exists());
+
+        verifyNoInteractions(authService);
+    }
+
+    @Test
+    void changePasswordReturns200WhenValidAnd401WhenCurrentPasswordRejected() throws Exception {
+        String userToken = signJwt(TRUSTED_KEYS, ISSUER, List.of("auth-service-api"), List.of("USER"), 300);
+        doNothing().when(authService).changePassword(eq("user-123"), eq("alice"), any(ChangePasswordRequest.class));
+
+        mockMvc.perform(post("/api/v1/users/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword": "OldPass@123", "newPassword": "NewPass@123"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("Password changed successfully. Active sessions have been logged out."));
+
+        verify(authService).changePassword(
+                eq("user-123"),
+                eq("alice"),
+                eq(new ChangePasswordRequest("OldPass@123", "NewPass@123"))
+        );
+
+        doThrow(new AuthServiceException(HttpStatus.UNAUTHORIZED, "Invalid username or password"))
+                .when(authService).changePassword(eq("user-123"), eq("alice"), any(ChangePasswordRequest.class));
+
+        mockMvc.perform(post("/api/v1/users/me/password")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"currentPassword": "WrongPass@1", "newPassword": "NewPass@123"}
+                                """))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.message").value("Invalid username or password"));
     }
 
     private static String signJwt(

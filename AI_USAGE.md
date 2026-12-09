@@ -106,6 +106,18 @@ I reviewed code and unit tests. Proceed with Milestone 6. Don't forget to includ
 I verified CURLs from postman. Now, check the requirement document (Backend Engineering Assignment pdf) and reverify if everything is covered properly.
 ```
 
+## Prompt 12
+
+```text
+So, one change in password policy. I want password to have 1 uppearcase, 1 Numeric and 1 special charater atleast. Do changes in '/register' API for password validation.
+```
+
+## Prompt 13
+
+```text
+I want 1 more API to support user to change his/her password in our system. Create change password API, do authencation before update password,  and logout user once password is successfully changed.
+```
+
 ---
 
 ## User Decisions
@@ -117,6 +129,7 @@ I verified CURLs from postman. Now, check the requirement document (Backend Engi
 5. **Registration & Roles**:
    - `USER` is a realm default role; registration never accepts a role.
    - Required fields: `username`, `email`, `firstName`, `lastName`, `password`.
+   - Password policy on `/register`: 8–128 characters, at least 1 uppercase letter, 1 numeric character, and 1 special character.
    - Registered users are created enabled with non-temporary passwords; email verification is out of scope.
    - Service account receives only the minimal permissions it needs.
    - One demo `ADMIN` user is seeded in the realm configuration.
@@ -128,6 +141,7 @@ I verified CURLs from postman. Now, check the requirement document (Backend Engi
    - Server/configuration errors must not be reported as bad user credentials.
    - Never log passwords, tokens, or secrets.
 8. **Execution & Reporting Workflow**: Implement one milestone at a time, run checks after each milestone, report actual results (including if something cannot run), and maintain `prompt.md` and `AI_USAGE.md`.
+9. **Change Password API**: Authenticated `POST /api/v1/users/me/password` re-authenticates the user's `currentPassword` via Keycloak, enforces the password complexity policy on `newPassword`, updates the non-temporary password via Keycloak Admin REST API, and logs out the user's active Keycloak sessions via `POST /admin/realms/{realm}/users/{userId}/logout`.
 
 ---
 
@@ -181,6 +195,24 @@ I verified CURLs from postman. Now, check the requirement document (Backend Engi
 - Created `README.md` covering project capabilities, architecture and request flows, Keycloak `26.8.2` configuration, local setup and run instructions, API reference, consistent error schema, complete end-to-end local `curl` commands, key design decisions, assumptions and limitations, test coverage, and deliverables index.
 - Created `requests/auth-service.http` containing an IntelliJ HTTP Client request collection covering the full auth, `/me`, and RBAC lifecycle.
 - Updated `prompt.md` with Prompt 10 and updated `AI_USAGE.md`.
+
+### Password Policy Update (`/register`)
+- Updated `src/main/java/com/example/authservice/dto/RegisterRequest.java` to add `@Pattern(regexp = "^(?=.*[A-Z])(?=.*\\d)(?=.*[^A-Za-z0-9\\s]).+$")` on `password`, enforcing at least 1 uppercase letter, 1 number, and 1 non-whitespace special character alongside the 8–128 length rule.
+- Added parameterized test `registerReturns400WhenPasswordViolatesComplexityPolicy` in `src/test/java/com/example/authservice/controller/AuthControllerTest.java` covering missing uppercase, missing number, missing special character, and whitespace-only separator cases.
+- Documented the registration password policy in `README.md`.
+- Updated `prompt.md` with Prompts 11 and 12 and updated `AI_USAGE.md`.
+
+### Change Password API (`/api/v1/users/me/password`)
+- Extracted shared password constraints into `src/main/java/com/example/authservice/dto/PasswordPolicy.java` and updated `RegisterRequest.java` to reuse them.
+- Created `src/main/java/com/example/authservice/dto/ChangePasswordRequest.java` (redacting `currentPassword` and `newPassword` in `toString()`) and `MessageResponse.java`.
+- Added `adminUserResetPasswordUri` and `adminUserLogoutUri` helpers to `KeycloakProperties.java` using `UriComponentsBuilder`.
+- Updated `SecurityConfig.java` route rule from `/api/v1/users/me` to `/api/v1/users/me/**`.
+- Added `resetPassword` and `logoutUser` (with shared error-translation helper `executeAdminCall`) to `KeycloakAdminClient.java`.
+- Added `changePassword` to `AuthService.java` (validating subject/username and different new password, verifying `currentPassword` via `KeycloakOidcClient.issueTokensWithPassword`, resetting password, and logging out user sessions in Keycloak).
+- Added `POST /api/v1/users/me/password` to `UserController.java`.
+- Added `src/test/java/com/example/authservice/service/AuthServiceTest.java` (4 tests) and expanded `KeycloakAdminClientTest.java` (+2 tests) and `UserAndRbacSecurityTest.java` (+2 `@WebMvcTest` tests).
+- Documented `POST /api/v1/users/me/password` in `README.md` (with `curl` commands) and `requests/auth-service.http`.
+- Updated `prompt.md` with Prompt 13 and updated `AI_USAGE.md`.
 
 ---
 
@@ -278,3 +310,29 @@ I verified CURLs from postman. Now, check the requirement document (Backend Engi
 ### Assignment Re-verification Checks
 - `git status -s` & `git log -n 1`:
   - **Result**: All source, config, test, and documentation files exist in the working tree; branch `main` currently has no commits yet (`fatal: your current branch 'main' does not have any commits yet`). Commit and push are needed before sharing the Git repository deliverable.
+
+### Password Policy Update Checks
+- `JAVA_HOME=/Users/praveensingh/Library/Java/JavaVirtualMachines/corretto-21.0.12.1/Contents/Home ./mvnw test -o` (offline inside sandbox):
+  - **Result**: Passed (`exit code 0`, `BUILD SUCCESS`, `Total time: 4.425 s`).
+  - `AuthControllerTest`: 9 run, 0 failures, 0 errors, 0 skipped (includes 4 parameterized cases for password complexity validation).
+  - `UserAndRbacSecurityTest`: 7 run, 0 failures, 0 errors, 0 skipped.
+  - `KeycloakAdminClientTest`: 4 run, 0 failures, 0 errors, 0 skipped.
+  - `AudienceValidatorTest`: 3 run, 0 failures, 0 errors, 0 skipped.
+  - `JwtRoleConverterTest`: 3 run, 0 failures, 0 errors, 0 skipped.
+  - `KeycloakOidcClientTest`: 7 run, 0 failures, 0 errors, 0 skipped.
+  - **Total**: `Tests run: 33, Failures: 0, Errors: 0, Skipped: 0`.
+
+### Change Password API Checks
+- `docker ps` check: Docker daemon is not running (`dial unix .../docker.sock: connect: no such file or directory`), so live Keycloak execution of `/api/v1/users/me/password` (`reset-password` and `users/{id}/logout`) was not run in this environment.
+- First `./mvnw test -o` run:
+  - **Result**: Failed (`Tests run: 41, Failures: 1, Errors: 0, Skipped: 0`) due to a missing `verify(oidcClient).issueTokensWithPassword(...)` call before `verifyNoMoreInteractions(oidcClient)` in `AuthServiceTest.changePasswordStopsWithoutUpdatingOrLoggingOutWhenCurrentPasswordFails`.
+- Second `./mvnw test -o` run (offline inside sandbox, after fixing `AuthServiceTest`):
+  - **Result**: Passed (`exit code 0`, `BUILD SUCCESS`, `Total time: 3.820 s`).
+  - `AuthControllerTest`: 9 run, 0 failures, 0 errors, 0 skipped.
+  - `UserAndRbacSecurityTest`: 9 run, 0 failures, 0 errors, 0 skipped.
+  - `KeycloakAdminClientTest`: 6 run, 0 failures, 0 errors, 0 skipped.
+  - `AudienceValidatorTest`: 3 run, 0 failures, 0 errors, 0 skipped.
+  - `AuthServiceTest`: 4 run, 0 failures, 0 errors, 0 skipped.
+  - `JwtRoleConverterTest`: 3 run, 0 failures, 0 errors, 0 skipped.
+  - `KeycloakOidcClientTest`: 7 run, 0 failures, 0 errors, 0 skipped.
+  - **Total**: `Tests run: 41, Failures: 0, Errors: 0, Skipped: 0`.

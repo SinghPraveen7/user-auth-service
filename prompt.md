@@ -99,3 +99,15 @@ I reviewed code and unit tests. Proceed with Milestone 6. Don't forget to includ
 ```text
 I verified CURLs from postman. Now, check the requirement document (Backend Engineering Assignment pdf) and reverify if everything is covered properly.
 ```
+
+## Prompt 12
+
+```text
+So, one change in password policy. I want password to have 1 uppearcase, 1 Numeric and 1 special charater atleast. Do changes in '/register' API for password validation.
+```
+
+## Prompt 13
+
+```text
+I want 1 more API to support user to change his/her password in our system. Create change password API, do authencation before update password,  and logout user once password is successfully changed.
+```
